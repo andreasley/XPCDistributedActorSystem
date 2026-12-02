@@ -91,8 +91,10 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         Task { @XPCActor in
             if let delay {
                 try? await Task.sleep(for: delay)
-                guard !isInvalidated.withLock({ $0 }) else { return }
             }
+            
+            // `invalidate()` may have been called while this task was waiting to run.
+            guard !isInvalidated.withLock({ $0 }) else { return }
             
             switch mode {
             case .receivingConnections:

@@ -13,5 +13,6 @@ let package = Package(
     ],
     targets: [
         .target(name: "XPCDistributedActorSystem"),
+        .testTarget(name: "XPCDistributedActorSystemTests", dependencies: ["XPCDistributedActorSystem"]),
     ]
 )
