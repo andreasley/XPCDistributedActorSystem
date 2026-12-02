@@ -49,6 +49,12 @@ actor XPCConnection
         self.init(connection: connection, actorSystem: actorSystem, codeSigningRequirement: codeSigningRequirement)
     }
     
+    init(endpoint: XPCEndpoint, actorSystem: XPCDistributedActorSystem, codeSigningRequirement: CodeSigningRequirement?)
+    {
+        let connection = xpc_connection_create_from_endpoint(endpoint.raw)
+        self.init(connection: connection, actorSystem: actorSystem, codeSigningRequirement: codeSigningRequirement)
+    }
+    
     private init(connection: sending xpc_connection_t, actorSystem: XPCDistributedActorSystem, codeSigningRequirement: CodeSigningRequirement?)
     {
         self.connection = connection

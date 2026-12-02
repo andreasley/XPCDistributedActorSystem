@@ -10,7 +10,7 @@ Designed for macOS 15, but might work on earlier versions.
 
 # Known issues
 
-* ⚠️ Experimental and only lightly tested (there's a unit test target, but no end-to-end tests)
+* ⚠️ Experimental. There are unit tests and in-process end-to-end tests (over anonymous XPC connections), but use in production has – although successful – been limited.
 * Actor IDs are simple sequential integers assigned per actor system. Both endpoints must agree on them (e.g. by creating the actors in a fixed order).
 * The server side can only make calls back into the most recently connected client.
 
@@ -62,9 +62,19 @@ All the types referenced by the distributed actor need to be available to both X
 
 The easiest way is to just put the distributed actor and all types required for its functionality inside a Library, and add that Library to both targets.
 
+### Anonymous connections
+
+Besides daemons and XPC services, a system can also listen on an anonymous connection and hand out an `XPCEndpoint` for others to connect to. This is what the tests use, and it works in-process:
+
+```swift
+let server = XPCDistributedActorSystem(mode: .receivingConnections, codeSigningRequirement: nil)
+let listener = XPCAnonymousListener(actorSystem: server)
+let client = XPCDistributedActorSystem(mode: .connectingToEndpoint(listener.endpoint), codeSigningRequirement: nil)
+```
+
 ### Errors
 
-Errors thrown by the remote actor arrive as `RemoteError` (with the original error's description). If the distributed function declares a typed `throws` with a `Codable` error type, the original error is reconstructed and thrown instead.
+If the remote actor throws a `Codable` error whose type exists on the calling side, the original error is reconstructed and thrown (regardless of whether the distributed function uses typed or untyped `throws`). Any other error arrives as `RemoteError`, which carries the original error's description.
 
 Transport problems (connection invalid, interrupted, timed out, ...) are reported as `XPCError`.
 

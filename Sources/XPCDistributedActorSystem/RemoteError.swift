@@ -32,17 +32,27 @@ public struct RemoteError: Error, Codable, Sendable, LocalizedError
     }
     
     /// Attempts to reconstruct the original error as `type`. Returns `nil` if the type doesn't match or can't be decoded.
-    func reconstructed<Err: Error>(as type: Err.Type) -> Err?
+    public func reconstructed<Err: Error>(as type: Err.Type) -> Err?
+    {
+        guard typeName == _mangledTypeName(type) else { return nil }
+        return reconstructed() as? Err
+    }
+    
+    /// Attempts to reconstruct the original error from the type name sent by the remote side.
+    /// Works for any `Codable` error type that exists in this process. Returns `nil` otherwise.
+    ///
+    /// The distributed thunks currently pass `any Error` to `remoteCall` even for functions with typed throws,
+    /// so the type name from the wire is the only way to find out what to decode.
+    public func reconstructed() -> (any Error)?
     {
         guard
             let encoded,
             let typeName,
-            typeName == _mangledTypeName(type),
-            let decodableType = type as? any Decodable.Type,
-            let decoded = try? JSONDecoder().decode(decodableType, from: encoded)
+            let type = _typeByName(typeName) as? any (Decodable & Error).Type,
+            let decoded = try? JSONDecoder().decode(type, from: encoded)
         else {
             return nil
         }
-        return decoded as? Err
+        return decoded
     }
 }

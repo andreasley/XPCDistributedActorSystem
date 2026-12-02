@@ -77,11 +77,34 @@ struct RemoteErrorTests
         #expect(remoteError.reconstructed(as: CalculatorError.self) == original)
     }
     
-    @Test("Errors of a different or untyped error type stay wrapped")
+    @Test("Errors of a different type aren't reconstructed as that type")
     func wrongTypeStaysWrapped() throws {
         let remoteError = RemoteError(CalculatorError.divisionByZero)
         #expect(remoteError.reconstructed(as: NotCodableError.self) == nil)
-        #expect(remoteError.reconstructed(as: (any Error).self) == nil)
+    }
+    
+    @Test("Codable errors are reconstructed from the type name on the wire alone")
+    func reconstructsByTypeName() throws {
+        let remoteError = RemoteError(CalculatorError.outOfRange(3))
+        #expect(remoteError.reconstructed() as? CalculatorError == .outOfRange(3))
+        #expect(RemoteError(NotCodableError(reason: "x")).reconstructed() == nil)
+    }
+    
+    @Test("Responses keep nil values apart from missing values")
+    func optionalResponseValues() throws {
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        
+        let nilValue = try decoder.decode(InvocationResponse<Int?>.self, from: encoder.encode(InvocationResponse<Int?>(value: nil)))
+        #expect(nilValue.value != nil)
+        #expect(nilValue.value! == nil)
+        
+        // An error response (always encoded as InvocationResponse<Never>) decoded by a caller expecting Int?
+        let missingValue = try decoder.decode(InvocationResponse<Int?>.self, from: encoder.encode(InvocationResponse<Never>(error: NotCodableError(reason: "x"))))
+        #expect(missingValue.value == nil)
+        #expect(missingValue.error != nil)
+        
+        let someValue = try decoder.decode(InvocationResponse<Int?>.self, from: encoder.encode(InvocationResponse<Int?>(value: 5)))
+        #expect(someValue.value! == 5)
     }
     
     @Test("Non-Codable errors still carry a description")

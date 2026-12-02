@@ -2,6 +2,7 @@ import Foundation
 import Distributed
 import Synchronization
 import os
+@preconcurrency import XPC
 
 public final class XPCDistributedActorSystem : DistributedActorSystem
 {
@@ -15,12 +16,15 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         case receivingConnections
         case connectingToDaemon(serviceName: String)
         case connectingToXPCService(serviceName: String)
+        /// Connects to an `XPCAnonymousListener` (possibly in the same process).
+        case connectingToEndpoint(XPCEndpoint)
         
         var canReconnect: Bool {
             switch self {
             case .connectingToDaemon, .connectingToXPCService:
                 return true
-            default:
+            case .receivingConnections, .connectingToEndpoint:
+                // An anonymous listener that went away can't be found again through its old endpoint.
                 return false
             }
         }
@@ -51,7 +55,7 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     
     // In the connecting modes, this is the connection to the daemon/service.
     // In `receivingConnections` mode, it's the most recently connected client, so the server side can call back into it.
-    @XPCActor private var xpcConnection: XPCConnection?
+    private let xpcConnection: Mutex<XPCConnection?> = .init(nil)
     
     // All currently connected clients (only used in `receivingConnections` mode).
     let incomingConnections: Mutex<[ObjectIdentifier: XPCConnection]> = .init([:])
@@ -83,46 +87,62 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         connect()
     }
     
+    /// Establishes the connection. Without a delay this happens synchronously, so the system is usable as soon as `init` returns.
     func connect(after delay: Duration? = nil)
     {
         guard !isInvalidated.withLock({ $0 }) else { return }
         
-        self.state.withLock { $0 = .connecting }
-        Task { @XPCActor in
-            if let delay {
+        if let delay {
+            self.state.withLock { $0 = .connecting }
+            Task {
                 try? await Task.sleep(for: delay)
+                // `invalidate()` may have been called while we were waiting.
+                guard !isInvalidated.withLock({ $0 }) else { return }
+                connect()
             }
-            
-            // `invalidate()` may have been called while this task was waiting to run.
-            guard !isInvalidated.withLock({ $0 }) else { return }
-            
-            switch mode {
-            case .receivingConnections:
-                break
-            case .connectingToDaemon(serviceName: let serviceName):
-                self.xpcConnection = XPCConnection(daemonServiceName: serviceName, actorSystem: self, codeSigningRequirement: codeSigningRequirement)
-                self.state.withLock { $0 = .connected }
-            case .connectingToXPCService(serviceName: let serviceName):
-                self.xpcConnection = XPCConnection(serviceName: serviceName, actorSystem: self, codeSigningRequirement: codeSigningRequirement)
-                self.state.withLock { $0 = .connected }
-            }
+            return
         }
+        
+        let connection: XPCConnection
+        switch mode {
+        case .receivingConnections:
+            return
+        case .connectingToDaemon(serviceName: let serviceName):
+            connection = XPCConnection(daemonServiceName: serviceName, actorSystem: self, codeSigningRequirement: codeSigningRequirement)
+        case .connectingToXPCService(serviceName: let serviceName):
+            connection = XPCConnection(serviceName: serviceName, actorSystem: self, codeSigningRequirement: codeSigningRequirement)
+        case .connectingToEndpoint(let endpoint):
+            connection = XPCConnection(endpoint: endpoint, actorSystem: self, codeSigningRequirement: codeSigningRequirement)
+        }
+        
+        xpcConnection.withLock { $0 = connection }
+        state.withLock { $0 = .connected }
     }
     
-    func addIncomingConnection(_ connection: XPCConnection)
+    /// Called by listeners for every event on the listener connection.
+    func handleListenerEvent(_ event: xpc_object_t, listenerName: String)
     {
-        incomingConnections.withLock { $0[ObjectIdentifier(connection)] = connection }
-        Task { @XPCActor in
-            self.xpcConnection = connection
+        guard xpc_get_type(event) != XPC_TYPE_ERROR else {
+            Logger.xpc.error("\(listenerName, privacy: .public) received XPC error: \(XPCError(error: event).localizedDescription, privacy: .public)")
+            return
         }
+        acceptIncomingConnection(event)
+    }
+    
+    /// Wraps a new peer connection delivered by a listener. Every client gets its own connection; the system keeps them alive until they're invalidated.
+    func acceptIncomingConnection(_ peer: xpc_connection_t)
+    {
+        let connection = XPCConnection(incomingConnection: peer, actorSystem: self, codeSigningRequirement: codeSigningRequirement)
+        incomingConnections.withLock { $0[ObjectIdentifier(connection)] = connection }
+        xpcConnection.withLock { $0 = connection }
     }
     
     private func removeIncomingConnection(_ connection: XPCConnection)
     {
         incomingConnections.withLock { _ = $0.removeValue(forKey: ObjectIdentifier(connection)) }
-        Task { @XPCActor in
-            if self.xpcConnection === connection {
-                self.xpcConnection = nil
+        xpcConnection.withLock { current in
+            if current === connection {
+                current = nil
             }
         }
     }
@@ -141,10 +161,11 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
             client.close()
         }
         
-        Task { @XPCActor in
-            self.xpcConnection?.close()
-            self.xpcConnection = nil
+        let connection = xpcConnection.withLock { connection in
+            defer { connection = nil }
+            return connection
         }
+        connection?.close()
     }
     
     func onConnectionInvalidated(_ connection: XPCConnection)
@@ -218,14 +239,14 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     
     public func remoteCall<Act, Err, Res>(on actor: Act, target: RemoteCallTarget, invocation: inout InvocationEncoder, throwing: Err.Type, returning: Res.Type) async throws -> Res where Act: DistributedActor, Act.ID == ActorID, Err: Error, Res: Codable
     {
-        guard let xpcConnection = await xpcConnection else { throw ProtocolError.noConnection }
+        guard let xpcConnection = xpcConnection.withLock({ $0 }) else { throw ProtocolError.noConnection }
         
         let request = InvocationRequest(actorId: actor.id, target: target.identifier, invocation: invocation)
         let response = try await xpcConnection.send(request, expect: InvocationResponse<Res>.self)
         noteSuccessfulRequest()
         
         if let error = response.error {
-            throw error.reconstructed(as: Err.self) ?? error
+            throw error.reconstructed() ?? error
         }
         
         guard let value = response.value else {
@@ -237,14 +258,14 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     
     public func remoteCallVoid<Act, Err>(on actor: Act, target: RemoteCallTarget, invocation: inout InvocationEncoder, throwing: Err.Type) async throws where Act: DistributedActor, Act.ID == ActorID, Err: Error 
     {
-        guard let xpcConnection = await xpcConnection else { throw ProtocolError.noConnection }
+        guard let xpcConnection = xpcConnection.withLock({ $0 }) else { throw ProtocolError.noConnection }
 
         let request = InvocationRequest(actorId: actor.id, target: target.identifier, invocation: invocation)
         let response = try await xpcConnection.send(request, expect: InvocationResponse<Never>.self)
         noteSuccessfulRequest()
 
         if let error = response.error {
-            throw error.reconstructed(as: Err.self) ?? error
+            throw error.reconstructed() ?? error
         }
     }
     

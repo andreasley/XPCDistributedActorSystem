@@ -23,11 +23,7 @@ public actor XPCServiceListener
     {
         xpc_main { connection in
             guard let listener = XPCServiceListener.shared else { return }
-            
-            // Every client gets its own connection; the actor system keeps them alive until they're invalidated.
-            let actorSystem = listener.actorSystem
-            let connection = XPCConnection(incomingConnection: connection, actorSystem: actorSystem, codeSigningRequirement: actorSystem.codeSigningRequirement)
-            actorSystem.addIncomingConnection(connection)
+            listener.actorSystem.acceptIncomingConnection(connection)
         }
     }
 }
