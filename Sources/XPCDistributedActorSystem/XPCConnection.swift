@@ -1,4 +1,5 @@
 @preconcurrency import XPC
+import Synchronization
 
 actor XPCConnection
 {   
@@ -11,7 +12,13 @@ actor XPCConnection
         
     private let connection: xpc_connection_t
     private let actorSystem: XPCDistributedActorSystem
-    private(set) var state: State = .created
+    
+    // Guarded by a mutex (instead of actor isolation) so it can be updated synchronously from the initializer and the XPC event handler.
+    private let _state: Mutex<State> = .init(.created)
+    
+    nonisolated var state: State {
+        _state.withLock { $0 }
+    }
     
     init(incomingConnection connection: sending xpc_connection_t, actorSystem: XPCDistributedActorSystem, codeSigningRequirement: CodeSigningRequirement?)
     {
@@ -38,24 +45,20 @@ actor XPCConnection
         if let codeSigningRequirement {
             let codeSigningRequirementStatus = xpc_connection_set_peer_code_signing_requirement(connection, codeSigningRequirement.requirement)
             guard codeSigningRequirementStatus == 0 else {
-                Task {
-                    await setState(.invalidCodeSigning)
-                }
+                setState(.invalidCodeSigning)
                 return
             }
         }
 
+        // The state must be `.active` before the connection is activated, because the first event (or a `send`) may happen immediately.
+        setState(.active)
         xpc_connection_set_event_handler(connection, handleEvent)
         xpc_connection_activate(connection)
-        
-        Task {
-            await setState(.active)
-        }
     }
     
-    private func setState(_ state: State)
+    private nonisolated func setState(_ state: State)
     {
-        self.state = state
+        _state.withLock { $0 = state }
     }
 
     public func close()
@@ -67,11 +70,11 @@ actor XPCConnection
     {
         Task {
             if event === XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT {
-                await self.setState(.invalidCodeSigning)
+                self.setState(.invalidCodeSigning)
                 return
             } else if event === XPC_ERROR_CONNECTION_INVALID {
-                await self.setState(.notFound)
-                await self.actorSystem.onConnectionInvalidated()
+                self.setState(.notFound)
+                self.actorSystem.onConnectionInvalidated()
                 return
             } else if event === XPC_ERROR_CONNECTION_INTERRUPTED {
                 // Interruptions can happen if, for example, the target process exits. However, daemons/agents are usually automatically restarted and the connection will work fine after that without having to recreate or reactivate it.

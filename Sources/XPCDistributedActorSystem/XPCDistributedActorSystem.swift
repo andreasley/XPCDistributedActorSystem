@@ -124,9 +124,14 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
                     handler: ResultHandler(xpcConnection: connection, request: message)
                 )
             } catch {
-                let response = InvocationResponse(error: error)
-                let messageToSend = try XPCMessageWithObject(from: response, replyTo: message)
-                try await connection.reply(with: messageToSend)
+                // Report the error to the caller. If even that fails, there's nothing left to do but log it.
+                do {
+                    let response = InvocationResponse(error: error)
+                    let messageToSend = try XPCMessageWithObject(from: response, replyTo: message)
+                    try await connection.reply(with: messageToSend)
+                } catch let replyError {
+                    print("Failed to send error response (\(error)) to caller:", replyError)
+                }
             }
         }
     }
