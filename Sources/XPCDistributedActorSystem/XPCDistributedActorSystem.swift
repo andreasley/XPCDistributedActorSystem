@@ -60,6 +60,9 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     let nextActorId: Mutex<ActorID> = .init(1)
     let codeSigningRequirement: CodeSigningRequirement?
     let mode: Mode
+    
+    /// How long a remote call waits for a reply before failing with `XPCError(.timedOut)`. `nil` waits indefinitely.
+    public let requestTimeout: Duration?
     let state: Mutex<State> = .init(.disconnected)
     
     /// The current connection state. Only meaningful in the connecting modes; a receiving system is always `.disconnected`.
@@ -71,10 +74,11 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     
     static let maximumReconnectDelay: Duration = .seconds(30)
     
-    public init(mode: Mode, codeSigningRequirement: CodeSigningRequirement?)
+    public init(mode: Mode, codeSigningRequirement: CodeSigningRequirement?, requestTimeout: Duration? = nil)
     {
         self.codeSigningRequirement = codeSigningRequirement
         self.mode = mode
+        self.requestTimeout = requestTimeout
         
         connect()
     }

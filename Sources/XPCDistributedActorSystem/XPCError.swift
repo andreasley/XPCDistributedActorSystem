@@ -14,6 +14,7 @@ public struct XPCError: Error, Codable, Sendable, LocalizedError
         case failedToCreateReply
         case unknown
         case connectionNotReady
+        case timedOut
     }
     
     public let category: Category
@@ -43,6 +44,8 @@ public struct XPCError: Error, Codable, Sendable, LocalizedError
             "Unknown error"
         case .connectionNotReady:
             "Connection not ready"
+        case .timedOut:
+            "Timed out waiting for a reply"
         }
     }
     

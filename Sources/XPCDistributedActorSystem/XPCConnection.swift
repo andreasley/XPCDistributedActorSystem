@@ -124,14 +124,19 @@ actor XPCConnection
         guard state == .active else { throw XPCError(.connectionNotReady) }
         
         let messageToSend = try XPCMessageWithObject(from: objectToSend)
+        let timeout = actorSystem?.requestTimeout
         
-        let receivedMessage: xpc_object_t = try await withCheckedThrowingContinuation { continuation in
-            xpc_connection_send_message_with_reply(connection, messageToSend.raw, nil) { message in
-                continuation.resume(returning: message)
+        // XPC itself can't cancel a pending reply, but we can stop waiting for it (on timeout or task cancellation).
+        let pendingReply = PendingReply()
+        let receivedMessage: xpc_object_t = try await withTaskCancellationHandler {
+            try await pendingReply.wait(timeout: timeout) {
+                xpc_connection_send_message_with_reply(connection, messageToSend.raw, nil) { message in
+                    pendingReply.resume(returning: message)
+                }
             }
+        } onCancel: {
+            pendingReply.resume(throwing: CancellationError())
         }
-        
-        // TODO: Implement timeout
         
         let receivedMessageWithObject = XPCMessageWithObject(raw: receivedMessage)
         let extractedObject = try receivedMessageWithObject.extract(ObjectToReceive.self, actorSystem: actorSystem)
