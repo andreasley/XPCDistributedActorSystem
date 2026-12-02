@@ -9,11 +9,6 @@ public actor XPCServiceListener
     nonisolated(unsafe) static var shared: XPCServiceListener?
 
     let actorSystem: XPCDistributedActorSystem
-    var lastConnection: XPCConnection? {
-        didSet {
-            actorSystem.setConnection(lastConnection)
-        }
-    }
     
     public init(actorSystem: XPCDistributedActorSystem) throws
     {
@@ -28,18 +23,11 @@ public actor XPCServiceListener
     {
         xpc_main { connection in
             guard let listener = XPCServiceListener.shared else { return }
-            Task {
-                let connection = XPCConnection(incomingConnection: connection, actorSystem: listener.actorSystem, codeSigningRequirement: listener.actorSystem.codeSigningRequirement)
-                await listener.setConnection(connection)
-            }
+            
+            // Every client gets its own connection; the actor system keeps them alive until they're invalidated.
+            let actorSystem = listener.actorSystem
+            let connection = XPCConnection(incomingConnection: connection, actorSystem: actorSystem, codeSigningRequirement: actorSystem.codeSigningRequirement)
+            actorSystem.addIncomingConnection(connection)
         }
-    }
-    
-    func setConnection(_ connection: XPCConnection) async
-    {
-        if let lastConnection {
-            await lastConnection.close()
-        }
-        self.lastConnection = connection
     }
 }

@@ -101,7 +101,7 @@ actor XPCConnection
         } else if event === XPC_ERROR_CONNECTION_INVALID {
             guard state != .closed else { return } // We cancelled it ourselves
             setState(.notFound)
-            actorSystem?.onConnectionInvalidated()
+            actorSystem?.onConnectionInvalidated(self)
         } else if event === XPC_ERROR_CONNECTION_INTERRUPTED {
             // Interruptions can happen if, for example, the target process exits. However, daemons/agents are usually automatically restarted and the connection will work fine after that without having to recreate or reactivate it.
         } else if event === XPC_ERROR_TERMINATION_IMMINENT {

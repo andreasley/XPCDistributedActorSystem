@@ -51,7 +51,12 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     public typealias ResultHandler = InvocationResultHandler
     public typealias SerializationRequirement = any Codable
     
+    // In the connecting modes, this is the connection to the daemon/service.
+    // In `receivingConnections` mode, it's the most recently connected client, so the server side can call back into it.
     @XPCActor private var xpcConnection: XPCConnection?
+    
+    // All currently connected clients (only used in `receivingConnections` mode).
+    let incomingConnections: Mutex<[ObjectIdentifier: XPCConnection]> = .init([:])
     
     let liveActorStorage = LiveActorStorage()
     let nextActorId: Mutex<ActorID> = .init(1)
@@ -95,10 +100,21 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         }
     }
     
-    nonisolated func setConnection(_ connection: XPCConnection?)
+    func addIncomingConnection(_ connection: XPCConnection)
     {
+        incomingConnections.withLock { $0[ObjectIdentifier(connection)] = connection }
         Task { @XPCActor in
             self.xpcConnection = connection
+        }
+    }
+    
+    private func removeIncomingConnection(_ connection: XPCConnection)
+    {
+        incomingConnections.withLock { _ = $0.removeValue(forKey: ObjectIdentifier(connection)) }
+        Task { @XPCActor in
+            if self.xpcConnection === connection {
+                self.xpcConnection = nil
+            }
         }
     }
     
@@ -107,15 +123,30 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     {
         isInvalidated.withLock { $0 = true }
         state.withLock { $0 = .disconnected }
+        
+        let clients = incomingConnections.withLock { connections in
+            defer { connections.removeAll() }
+            return Array(connections.values)
+        }
+        for client in clients {
+            client.close()
+        }
+        
         Task { @XPCActor in
             self.xpcConnection?.close()
             self.xpcConnection = nil
         }
     }
     
-    func onConnectionInvalidated()
+    func onConnectionInvalidated(_ connection: XPCConnection)
     {
         guard !isInvalidated.withLock({ $0 }) else { return }
+        
+        // On the server side, a client going away is normal and doesn't affect the system as a whole.
+        if case .receivingConnections = mode {
+            removeIncomingConnection(connection)
+            return
+        }
         
         self.state.withLock { $0 = .disconnected }
         
