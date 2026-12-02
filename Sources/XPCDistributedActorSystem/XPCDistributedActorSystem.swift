@@ -1,6 +1,7 @@
 import Foundation
 import Distributed
 import Synchronization
+import os
 
 public final class XPCDistributedActorSystem : DistributedActorSystem
 {
@@ -193,7 +194,7 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
                     let messageToSend = try XPCMessageWithObject(from: response, replyTo: message)
                     try await connection.reply(with: messageToSend)
                 } catch let replyError {
-                    print("Failed to send error response (\(error)) to caller:", replyError)
+                    Logger.xpc.error("Failed to send error response (\(error, privacy: .public)) to caller: \(replyError, privacy: .public)")
                 }
             }
         }

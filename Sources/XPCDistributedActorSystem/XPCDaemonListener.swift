@@ -1,4 +1,5 @@
 @preconcurrency import XPC
+import os
 
 public actor XPCDaemonListener
 {
@@ -13,11 +14,11 @@ public actor XPCDaemonListener
 
         xpc_connection_set_event_handler(listener) { event in
             if event === XPC_ERROR_CONNECTION_INVALID {
-                print("XPCDaemonListener received XPC_ERROR_CONNECTION_INVALID")
+                Logger.xpc.error("XPCDaemonListener received XPC_ERROR_CONNECTION_INVALID")
                 // TODO: Invalidate listener?
                 return
             } else if event === XPC_ERROR_CONNECTION_INTERRUPTED {
-                print("XPCDaemonListener received XPC_ERROR_CONNECTION_INTERRUPTED")
+                Logger.xpc.notice("XPCDaemonListener received XPC_ERROR_CONNECTION_INTERRUPTED")
                 return
             }
             

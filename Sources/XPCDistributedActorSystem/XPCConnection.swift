@@ -1,5 +1,6 @@
 @preconcurrency import XPC
 import Synchronization
+import os
 
 actor XPCConnection
 {   
@@ -109,7 +110,7 @@ actor XPCConnection
         } else if event === XPC_ERROR_TERMINATION_IMMINENT {
             // Only sent to XPC services; nothing to do, since all state lives in the actors.
         } else {
-            print("XPCConnection received unhandled XPC error:", XPCError(error: event).localizedDescription)
+            Logger.xpc.error("XPCConnection received unhandled XPC error: \(XPCError(error: event).localizedDescription, privacy: .public)")
         }
     }
 

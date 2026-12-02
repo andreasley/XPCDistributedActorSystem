@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Distributed
 @preconcurrency import XPC
 
@@ -48,7 +49,7 @@ final class XPCMessageWithObject: Sendable
         }
         
         guard messageType == XPC_TYPE_DICTIONARY else {
-            print("Unexpected message type:", messageType, String(cString: xpc_type_get_name(messageType)))
+            Logger.xpc.error("Unexpected XPC message type: \(String(cString: xpc_type_get_name(messageType)), privacy: .public)")
             throw XPCError(.unexpectedMessageType)
         }
         
