@@ -59,6 +59,9 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     let mode: Mode
     let state: Mutex<State> = .init(.disconnected)
     let isInvalidated: Mutex<Bool> = .init(false)
+    let reconnectAttempts: Mutex<Int> = .init(0)
+    
+    static let maximumReconnectDelay: Duration = .seconds(30)
     
     public init(mode: Mode, codeSigningRequirement: CodeSigningRequirement?)
     {
@@ -68,12 +71,17 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         connect()
     }
     
-    func connect()
+    func connect(after delay: Duration? = nil)
     {
         guard !isInvalidated.withLock({ $0 }) else { return }
         
         self.state.withLock { $0 = .connecting }
         Task { @XPCActor in
+            if let delay {
+                try? await Task.sleep(for: delay)
+                guard !isInvalidated.withLock({ $0 }) else { return }
+            }
+            
             switch mode {
             case .receivingConnections:
                 break
@@ -114,11 +122,22 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         // The XPC connection becomes invalid if the specified service couldn't be found in the XPC service namespace.
         // Usually, this is because of a misconfiguration. However, there are scenarios where invalidations happen and need to be dealt with.
         // Example: After loading a deamon, its XPC listener isn't quite ready when trying to connect immediately.
-        // In these cases, it's reasonable to try to reconnect.
+        // In these cases, it's reasonable to try to reconnect – but with exponential backoff, so a misconfiguration doesn't turn into a busy loop.
         
         if self.mode.canReconnect {
-            connect()
+            let attempt = reconnectAttempts.withLock { attempts in
+                defer { attempts += 1 }
+                return attempts
+            }
+            let delay = min(.milliseconds(100) * (1 << min(attempt, 16)), Self.maximumReconnectDelay)
+            connect(after: delay)
         }
+    }
+    
+    /// Called whenever a request completes successfully, so the next invalidation starts with a short retry delay again.
+    func noteSuccessfulRequest()
+    {
+        reconnectAttempts.withLock { $0 = 0 }
     }
 
     func handleIncomingInvocation(connection: XPCConnection, message: XPCMessageWithObject)
@@ -163,6 +182,7 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         
         let request = InvocationRequest(actorId: actor.id, target: target.identifier, invocation: invocation)
         let response = try await xpcConnection.send(request, expect: InvocationResponse<Res>.self)
+        noteSuccessfulRequest()
         
         if let error = response.error {
             throw ProtocolError.errorFromRemoteActor(error)
@@ -181,6 +201,7 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
 
         let request = InvocationRequest(actorId: actor.id, target: target.identifier, invocation: invocation)
         let response = try await xpcConnection.send(request, expect: InvocationResponse<Never>.self)
+        noteSuccessfulRequest()
 
         if let error = response.error {
             throw ProtocolError.errorFromRemoteActor(error)
