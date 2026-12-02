@@ -131,7 +131,7 @@ actor XPCConnection
         // TODO: Implement timeout
         
         let receivedMessageWithObject = XPCMessageWithObject(raw: receivedMessage)
-        let extractedObject = try receivedMessageWithObject.extract(ObjectToReceive.self)
+        let extractedObject = try receivedMessageWithObject.extract(ObjectToReceive.self, actorSystem: actorSystem)
         return extractedObject
     }
     

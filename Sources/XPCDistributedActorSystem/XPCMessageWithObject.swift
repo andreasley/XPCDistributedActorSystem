@@ -1,4 +1,5 @@
 import Foundation
+import Distributed
 @preconcurrency import XPC
 
 final class XPCMessageWithObject: Sendable
@@ -37,7 +38,8 @@ final class XPCMessageWithObject: Sendable
         self.raw = raw
     }
 
-    func extract<T>(_ type: T.Type) throws -> sending T where T: Decodable
+    /// Decodes the payload. Pass the actor system if the payload may contain distributed actor references (they can only be decoded with the system in the decoder's `userInfo`).
+    func extract<T>(_ type: T.Type, actorSystem: XPCDistributedActorSystem? = nil) throws -> sending T where T: Decodable
     {
         let messageType = xpc_get_type(raw)
         
@@ -58,7 +60,12 @@ final class XPCMessageWithObject: Sendable
         
         let data = Data(bytes: dataPointer, count: dataLength)
         
-        nonisolated(unsafe) let object = try Self.decoder.decode(T.self, from: data)
+        let decoder = JSONDecoder()
+        if let actorSystem {
+            decoder.userInfo[.actorSystemKey] = actorSystem
+        }
+        
+        nonisolated(unsafe) let object = try decoder.decode(T.self, from: data)
         return object
     }
 }
@@ -66,5 +73,4 @@ final class XPCMessageWithObject: Sendable
 extension XPCMessageWithObject
 {
     static let encoder = JSONEncoder()
-    static let decoder = JSONDecoder()
 }
