@@ -56,7 +56,9 @@ actor XPCConnection
         if let codeSigningRequirement {
             let codeSigningRequirementStatus = xpc_connection_set_peer_code_signing_requirement(connection, codeSigningRequirement.requirement)
             guard codeSigningRequirementStatus == 0 else {
+                // Never talk to a peer whose identity we can't verify – and don't leave the connection dangling either.
                 setState(.invalidCodeSigning)
+                xpc_connection_cancel(connection)
                 return
             }
         }
