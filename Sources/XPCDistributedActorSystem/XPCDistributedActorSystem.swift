@@ -25,20 +25,17 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         }
     }
     
-    enum ProtocolError: Swift.Error, LocalizedError {
+    public enum ProtocolError: Swift.Error, LocalizedError {
         case noConnection
         case failedToFindValueInResponse
-        case errorFromRemoteActor(String)
         case failedToFindActorForId(ActorID)
         
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .noConnection:
                 "No active connection has been found"
             case .failedToFindValueInResponse:
                 "Failed to find value in response"
-            case .errorFromRemoteActor(let string):
-                "Remote: \(string)"
             case .failedToFindActorForId(let actorID):
                 "Failed to find actor for ID \(actorID)"
             }
@@ -216,7 +213,7 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         noteSuccessfulRequest()
         
         if let error = response.error {
-            throw ProtocolError.errorFromRemoteActor(error)
+            throw error.reconstructed(as: Err.self) ?? error
         }
         
         guard let value = response.value else {
@@ -235,7 +232,7 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         noteSuccessfulRequest()
 
         if let error = response.error {
-            throw ProtocolError.errorFromRemoteActor(error)
+            throw error.reconstructed(as: Err.self) ?? error
         }
     }
     
