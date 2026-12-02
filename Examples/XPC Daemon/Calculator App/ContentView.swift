@@ -26,7 +26,7 @@ struct ContentView: View
             .foregroundStyle(.white)
             .background(.orange)
             Form {
-                Section("Service Management (Deamon)") {
+                Section("Service Management (Daemon)") {
                     LabeledContent("Service name") {
                         Text("\(service)")
                     }
@@ -55,7 +55,7 @@ struct ContentView: View
                                 do {
                                     try service.unregister()
                                 } catch {
-                                    print("Unable to register \(error)")
+                                    print("Unable to unregister \(error)")
                                 }
                                 updateDaemonStatus()
                             }
@@ -112,9 +112,10 @@ struct ContentView: View
         }
         .onAppear(perform: updateDaemonStatus)
         .task {
-            while true {
-                // TODO: Find a better way to check the service status than this loop
-                try? await Task.sleep(for: .seconds(1), tolerance: .seconds(1))
+            // TODO: Find a better way to check the service status than this loop
+            while !Task.isCancelled {
+                // Stop polling once the view goes away; otherwise `sleep` returns immediately and this becomes a busy loop.
+                guard (try? await Task.sleep(for: .seconds(1), tolerance: .seconds(1))) != nil else { break }
                 let newDaemonStatus = service.status.description
                 if newDaemonStatus != daemonStatus {
                     updateDaemonStatus()
@@ -130,6 +131,7 @@ struct ContentView: View
         if service.status == .enabled {
             configureXPCService()
         } else {
+            self.xpc?.invalidate()
             self.xpc = nil
             self.calculator = nil
         }
@@ -137,6 +139,8 @@ struct ContentView: View
     
     func configureXPCService()
     {
+        guard self.xpc == nil else { return } // Already connected
+        
         let codeSigningRequirement: CodeSigningRequirement
         
         do {
