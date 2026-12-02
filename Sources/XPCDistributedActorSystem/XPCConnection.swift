@@ -82,23 +82,32 @@ actor XPCConnection
         xpc_connection_cancel(connection)
     }
     
+    // Runs synchronously on the connection's XPC queue, so events are observed in the order XPC delivers them.
+    // Only actual messages are handed off to a task; errors are processed right here.
     nonisolated func handleEvent(_ event: xpc_object_t)
     {
-        Task {
-            if event === XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT {
-                self.setState(.invalidCodeSigning)
-                return
-            } else if event === XPC_ERROR_CONNECTION_INVALID {
-                guard self.state != .closed else { return } // We cancelled it ourselves
-                self.setState(.notFound)
-                self.actorSystem?.onConnectionInvalidated()
-                return
-            } else if event === XPC_ERROR_CONNECTION_INTERRUPTED {
-                // Interruptions can happen if, for example, the target process exits. However, daemons/agents are usually automatically restarted and the connection will work fine after that without having to recreate or reactivate it.
-                return
-            }
+        guard xpc_get_type(event) != XPC_TYPE_ERROR else {
+            handleErrorEvent(event)
+            return
+        }
 
-            actorSystem?.handleIncomingInvocation(connection: self, message: XPCMessageWithObject(raw: event))
+        actorSystem?.handleIncomingInvocation(connection: self, message: XPCMessageWithObject(raw: event))
+    }
+    
+    private nonisolated func handleErrorEvent(_ event: xpc_object_t)
+    {
+        if event === XPC_ERROR_PEER_CODE_SIGNING_REQUIREMENT {
+            setState(.invalidCodeSigning)
+        } else if event === XPC_ERROR_CONNECTION_INVALID {
+            guard state != .closed else { return } // We cancelled it ourselves
+            setState(.notFound)
+            actorSystem?.onConnectionInvalidated()
+        } else if event === XPC_ERROR_CONNECTION_INTERRUPTED {
+            // Interruptions can happen if, for example, the target process exits. However, daemons/agents are usually automatically restarted and the connection will work fine after that without having to recreate or reactivate it.
+        } else if event === XPC_ERROR_TERMINATION_IMMINENT {
+            // Only sent to XPC services; nothing to do, since all state lives in the actors.
+        } else {
+            print("XPCConnection received unhandled XPC error:", XPCError(error: event).localizedDescription)
         }
     }
 
