@@ -10,8 +10,9 @@ Designed for macOS 15, but might work on earlier versions.
 
 # Known issues
 
-* ⚠️ Barely tested
-* Actor ID assignment needs improvement
+* ⚠️ Experimental and only lightly tested (there's a unit test target, but no end-to-end tests)
+* Actor IDs are simple sequential integers assigned per actor system. Both endpoints must agree on them (e.g. by creating the actors in a fixed order).
+* The server side can only make calls back into the most recently connected client.
 
 # Usage
 
@@ -31,14 +32,16 @@ Short code sample:
 import XPCDistributedActorSystem
 import Calculator
 
-// Set up the system
-let xpc = XPCDistributedActorSystem(mode: .connectingToXPCService(serviceName: yourServiceName), codeSigningRequirement: try .sameTeam)
+// Set up the system (optionally with a timeout for remote calls)
+let xpc = XPCDistributedActorSystem(mode: .connectingToXPCService(serviceName: yourServiceName), codeSigningRequirement: try .sameTeam, requestTimeout: .seconds(10))
 let calculator = try Calculator.resolve(id: .init(1), using: xpc)
 
 // Run function in the XPC service and print the result
 let result = try await calculator.add(number1, number2)
 print(result)
 
+// When you're done with it
+xpc.invalidate()
 ```
 
 ### In the XPC Service:
@@ -58,6 +61,19 @@ listener.run()
 All the types referenced by the distributed actor need to be available to both XPC endpoints – and they have to be *absolutely* identical, because demangling for the distributed actor will fail otherwise.
 
 The easiest way is to just put the distributed actor and all types required for its functionality inside a Library, and add that Library to both targets.
+
+### Errors
+
+Errors thrown by the remote actor arrive as `RemoteError` (with the original error's description). If the distributed function declares a typed `throws` with a `Codable` error type, the original error is reconstructed and thrown instead.
+
+Transport problems (connection invalid, interrupted, timed out, ...) are reported as `XPCError`.
+
+# Security
+
+* The *only* thing standing between a client and your daemon/service is the `CodeSigningRequirement`. Always pass one (`.sameTeam` is a good default) – `nil` lets *any* process invoke *any* distributed function on *any* live actor in the system.
+* `.sameTeam` accepts peers signed by the same team with an Apple Development or Developer ID Application certificate, following Apple's [TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) guidance. Use `.custom(_:)` for anything else.
+* Error descriptions are sent to the client verbatim. Don't put secrets into error descriptions.
+* The Launch Daemon example installs a daemon that runs as root and is kept alive. The sandboxed example app needs a `com.apple.security.temporary-exception.mach-lookup.global-name` entitlement to talk to it; temporary exceptions are not accepted on the Mac App Store.
 
 # Ideas for the future
 
