@@ -54,7 +54,7 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     @XPCActor private var xpcConnection: XPCConnection?
     
     let liveActorStorage = LiveActorStorage()
-    let nextActorId: Mutex<[ObjectIdentifier:Int]> = .init([:])
+    let nextActorId: Mutex<ActorID> = .init(1)
     let codeSigningRequirement: CodeSigningRequirement?
     let mode: Mode
     let state: Mutex<State> = .init(.disconnected)
@@ -178,19 +178,11 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
 
     public func assignID<Act>(_ actorType: Act.Type) -> ActorID where Act : DistributedActor, Int == Act.ID
     {
-        var id: Int?
-
-        nextActorId.withLock { dictionary in
-            let nextId = dictionary[ObjectIdentifier(actorType)] ?? 1
-            dictionary[ObjectIdentifier(actorType)] = nextId + 1
-            id = nextId
+        // IDs are assigned from a single counter shared by all actor types, because `LiveActorStorage` is keyed by ID alone.
+        nextActorId.withLock { nextId in
+            defer { nextId += 1 }
+            return nextId
         }
-        
-        guard let id else {
-            fatalError("Failed to assign ID")
-        }
-        
-        return id
     }
     
     public func resignID(_ id: XPCDistributedActorSystem.ActorID)
