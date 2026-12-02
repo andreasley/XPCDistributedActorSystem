@@ -61,6 +61,11 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     let codeSigningRequirement: CodeSigningRequirement?
     let mode: Mode
     let state: Mutex<State> = .init(.disconnected)
+    
+    /// The current connection state. Only meaningful in the connecting modes; a receiving system is always `.disconnected`.
+    public var connectionState: State {
+        state.withLock { $0 }
+    }
     let isInvalidated: Mutex<Bool> = .init(false)
     let reconnectAttempts: Mutex<Int> = .init(0)
     
