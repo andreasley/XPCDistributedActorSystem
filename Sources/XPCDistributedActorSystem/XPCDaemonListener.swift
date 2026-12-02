@@ -12,7 +12,8 @@ public actor XPCDaemonListener
         let listener = xpc_connection_create_mach_service(daemonServiceName, nil, UInt64(XPC_CONNECTION_MACH_SERVICE_LISTENER))
         self.listener = listener
 
-        xpc_connection_set_event_handler(listener) { event in
+        xpc_connection_set_event_handler(listener) { [weak self] event in
+            guard let self else { return }
             if event === XPC_ERROR_CONNECTION_INVALID {
                 print("XPCDaemonListener received XPC_ERROR_CONNECTION_INVALID")
                 // TODO: Invalidate listener?

@@ -58,6 +58,7 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     let codeSigningRequirement: CodeSigningRequirement?
     let mode: Mode
     let state: Mutex<State> = .init(.disconnected)
+    let isInvalidated: Mutex<Bool> = .init(false)
     
     public init(mode: Mode, codeSigningRequirement: CodeSigningRequirement?)
     {
@@ -69,6 +70,8 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
     
     func connect()
     {
+        guard !isInvalidated.withLock({ $0 }) else { return }
+        
         self.state.withLock { $0 = .connecting }
         Task { @XPCActor in
             switch mode {
@@ -91,8 +94,21 @@ public final class XPCDistributedActorSystem : DistributedActorSystem
         }
     }
     
+    /// Closes the connection and stops any reconnection attempts. The system can't be used afterwards.
+    public func invalidate()
+    {
+        isInvalidated.withLock { $0 = true }
+        state.withLock { $0 = .disconnected }
+        Task { @XPCActor in
+            self.xpcConnection?.close()
+            self.xpcConnection = nil
+        }
+    }
+    
     func onConnectionInvalidated()
     {
+        guard !isInvalidated.withLock({ $0 }) else { return }
+        
         self.state.withLock { $0 = .disconnected }
         
         // The XPC connection becomes invalid if the specified service couldn't be found in the XPC service namespace.

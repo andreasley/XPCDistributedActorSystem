@@ -8,10 +8,21 @@ actor XPCConnection
         case active
         case notFound
         case invalidCodeSigning
+        case closed
     }
         
-    private let connection: xpc_connection_t
-    private let actorSystem: XPCDistributedActorSystem
+    // XPC connection objects are thread-safe, so they can be used from nonisolated contexts (e.g. the event handler).
+    private nonisolated(unsafe) let connection: xpc_connection_t
+    
+    // Weak, because the actor system owns its connections. A strong reference would create a retain cycle.
+    private struct WeakActorSystem {
+        weak var system: XPCDistributedActorSystem?
+    }
+    private let weakActorSystem: Mutex<WeakActorSystem>
+    
+    nonisolated var actorSystem: XPCDistributedActorSystem? {
+        weakActorSystem.withLock { $0.system }
+    }
     
     // Guarded by a mutex (instead of actor isolation) so it can be updated synchronously from the initializer and the XPC event handler.
     private let _state: Mutex<State> = .init(.created)
@@ -40,7 +51,7 @@ actor XPCConnection
     private init(connection: sending xpc_connection_t, actorSystem: XPCDistributedActorSystem, codeSigningRequirement: CodeSigningRequirement?)
     {
         self.connection = connection
-        self.actorSystem = actorSystem
+        self.weakActorSystem = .init(WeakActorSystem(system: actorSystem))
         
         if let codeSigningRequirement {
             let codeSigningRequirementStatus = xpc_connection_set_peer_code_signing_requirement(connection, codeSigningRequirement.requirement)
@@ -52,7 +63,10 @@ actor XPCConnection
 
         // The state must be `.active` before the connection is activated, because the first event (or a `send`) may happen immediately.
         setState(.active)
-        xpc_connection_set_event_handler(connection, handleEvent)
+        // Capture weakly: the XPC connection object retains its handler, so a strong capture would keep this actor alive forever.
+        xpc_connection_set_event_handler(connection) { [weak self] event in
+            self?.handleEvent(event)
+        }
         xpc_connection_activate(connection)
     }
     
@@ -61,8 +75,10 @@ actor XPCConnection
         _state.withLock { $0 = state }
     }
 
-    public func close()
+    nonisolated func close()
     {
+        // Mark as closed first so the resulting XPC_ERROR_CONNECTION_INVALID isn't mistaken for an unexpected invalidation.
+        setState(.closed)
         xpc_connection_cancel(connection)
     }
     
@@ -73,15 +89,16 @@ actor XPCConnection
                 self.setState(.invalidCodeSigning)
                 return
             } else if event === XPC_ERROR_CONNECTION_INVALID {
+                guard self.state != .closed else { return } // We cancelled it ourselves
                 self.setState(.notFound)
-                self.actorSystem.onConnectionInvalidated()
+                self.actorSystem?.onConnectionInvalidated()
                 return
             } else if event === XPC_ERROR_CONNECTION_INTERRUPTED {
                 // Interruptions can happen if, for example, the target process exits. However, daemons/agents are usually automatically restarted and the connection will work fine after that without having to recreate or reactivate it.
                 return
             }
 
-            actorSystem.handleIncomingInvocation(connection: self, message: XPCMessageWithObject(raw: event))
+            actorSystem?.handleIncomingInvocation(connection: self, message: XPCMessageWithObject(raw: event))
         }
     }
 
